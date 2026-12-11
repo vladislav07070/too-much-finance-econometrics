@@ -7,12 +7,13 @@ and economic growth using World Development Indicators (WDI) data.
 
 - `data/raw/` — source WDI files (CSV or Excel).
 - `data/processed/` — cleaned analysis sample produced by the preparation script.
-- `src/` — analysis scripts, intended to run in numerical order:
-  1. `01_data_prep.py` — clean and prepare the data, including centering `q`.
-  2. `02_descriptive.py` — calculate descriptive statistics and group countries.
-  3. `03_regression.py` — estimate OLS and quadratic models; run HC3 and Cook's D analyses.
-  4. `04_excel_export.py` — generate an Excel workbook with live formulas.
-- `outputs/figures/` — generated figures (PNG, 300 dpi).
+- `src/` — analysis scripts, run them in numerical order:
+  1. `01_data_prep.py` — parse WDI, build the sample (`clean_sample.csv`) and the selection journal (`selection_journal.csv`).
+  2. `02_descriptive.py` — descriptive statistics, credit groups, correlation matrix.
+  3. `03_regression.py` — OLS (linear vs quadratic), HC3, partial F-test, Koenker test, VIF, turning point with a delta-method CI, leverage/Cook's D, robustness checks.
+  4. `04_excel_export.py` — Excel workbook where every result is a live formula.
+  5. `05_generate_charts.py` — figures (PNG, 300 dpi).
+- `outputs/figures/` — generated figures.
 - `outputs/Too_Much_Finance_Final.xlsx` — generated Excel workbook.
 
 ## Setup
@@ -25,5 +26,15 @@ py -m venv .venv
 python -m pip install -r requirements.txt
 ```
 
-Place the source WDI dataset in `data/raw/`. The analysis scripts are scaffold
-files; implement the data-specific logic before running the pipeline.
+Run the pipeline:
+
+```powershell
+python src/01_data_prep.py
+python src/02_descriptive.py
+python src/03_regression.py
+python src/04_excel_export.py
+python src/05_generate_charts.py
+```
+
+Excel computes every value on opening. Matrix blocks (X'X, (X'X)⁻¹, β, HC3) are legacy array formulas:
+to edit one, select the whole block and confirm with Ctrl+Shift+Enter.

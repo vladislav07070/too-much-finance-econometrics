@@ -11,7 +11,9 @@ def run_descriptive_analysis(data_path='data/processed/clean_sample.csv'):
     n = len(df)
     
     # 1. Описательная статистика для ключевых переменных
-    target_vars = ['g', 'Credit', 'q', 'ln_GDP2009', 'GDP_2009']
+    pd.set_option('display.float_format', lambda x: f'{x:,.4f}')
+    # Тот же набор переменных, что в Таблице 1 Excel (лист «Описание»)
+    target_vars = ['g', 'Credit', 'q', 'q2', 'ln_GDP2009']
     stats_list = []
     
     for var in target_vars:
@@ -41,13 +43,14 @@ def run_descriptive_analysis(data_path='data/processed/clean_sample.csv'):
     print(df_stats.to_string(index=False))
     
     # 2. Группировка стран по уровню кредита (% ВВП)
-    bins = [-np.inf, 30.0, 100.0, np.inf]
+    # Границы строго как в подписях и в формулах Excel: <30, [30; 100], >100
     labels = [
         'Группа 1: Credit < 30% ВВП',
         'Группа 2: 30% <= Credit <= 100% ВВП',
         'Группа 3: Credit > 100% ВВП'
     ]
-    df['Credit_Group'] = pd.cut(df['Credit'], bins=bins, labels=labels)
+    conditions = [df['Credit'] < 30.0, (df['Credit'] >= 30.0) & (df['Credit'] <= 100.0), df['Credit'] > 100.0]
+    df['Credit_Group'] = pd.Categorical(np.select(conditions, labels, default=''), categories=labels)
     
     grp_summary = df.groupby('Credit_Group', observed=False).agg(
         n_k=('ISO3', 'count'),

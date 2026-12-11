@@ -12,7 +12,7 @@ plt.rcParams['axes.linewidth'] = 0.8
 plt.rcParams['grid.color'] = '#e6e6e6'
 plt.rcParams['grid.linestyle'] = '--'
 
-def generate_all_figures(data_path='data/processed/clean_sample.csv', output_dir='data/processed'):
+def generate_all_figures(data_path='data/processed/clean_sample.csv', output_dir='outputs/figures'):
     if not os.path.exists(data_path):
         raise FileNotFoundError(f"Файл не найден: {data_path}. Сначала запусти src/01_data_prep.py!")
         
@@ -59,7 +59,7 @@ def generate_all_figures(data_path='data/processed/clean_sample.csv', output_dir
     # Линия регрессии
     ax.plot(credit_grid, g_pred, color='#d32f2f', linewidth=2.5, zorder=4, label='Оценённая квадратичная кривая')
     
-    # Отметки порогов: 30%, 100% и пик Credit* (122.3%)
+    # Отметки порогов: 30%, 100% и оценённый пик Credit*
     ax.axvline(30.0, color='#2e7d32', linestyle='--', linewidth=1.5, zorder=4, label='Порог 30% ВВП (Низкая закредитованность)')
     ax.axvline(100.0, color='#e65100', linestyle='--', linewidth=1.5, zorder=4, label='Порог 100% ВВП (Высокая закредитованность)')
     ax.axvline(credit_star, color='#d32f2f', linestyle=':', linewidth=2.0, zorder=5, label=f'Оценённый пик Credit* = {credit_star:.1f}% ВВП')
@@ -96,13 +96,19 @@ def generate_all_figures(data_path='data/processed/clean_sample.csv', output_dir
     # =========================================================================
     fig, ax = plt.subplots(figsize=(10, 6.0), dpi=300)
     
-    # Распределение стран по диапазонам
-    bins = [0, 30, 60, 90, 100, 122.28, 150, np.inf]
-    labels = ['< 30%', '30–60%', '60–90%', '90–100%', '100–122.3%', '122.3–150%', '> 150%']
-    df['Range'] = pd.cut(df['Credit'], bins=bins, labels=labels)
+    # Распределение стран по диапазонам; граница Credit* берётся из модели
+    edges = sorted({0.0, 30.0, 60.0, 90.0, 100.0, 150.0, round(credit_star, 1)})
+    bins = edges + [np.inf]
+    def fmt(v):
+        return f"{v:g}"
+    labels = [f"< {fmt(edges[1])}%"] + [f"{fmt(lo)}–{fmt(hi)}%" for lo, hi in zip(edges[1:-1], edges[2:])] + [f"> {fmt(edges[-1])}%"]
+    df['Range'] = pd.cut(df['Credit'], bins=bins, labels=labels, right=False)
     range_counts = df['Range'].value_counts().reindex(labels)
-    
-    colors = ['#2e7d32', '#43a047', '#1976d2', '#0288d1', '#f57c00', '#d32f2f', '#c62828']
+    # индекс столбца, левой границей которого является Credit*
+    star_pos = edges.index(round(credit_star, 1)) - 0.5
+
+    palette = ['#2e7d32', '#43a047', '#1976d2', '#0288d1', '#f57c00', '#d32f2f', '#c62828', '#8e0000']
+    colors = palette[:len(labels)]
     bars = ax.bar(labels, range_counts.values, color=colors, alpha=0.85, edgecolor='#333333', linewidth=0.8)
     
     # Подписи количества над каждого баром
@@ -119,10 +125,10 @@ def generate_all_figures(data_path='data/processed/clean_sample.csv', output_dir
     ax.grid(True, axis='y')
     
     # Отметки порогов
-    ax.axvline(0.5, color='#2e7d32', linestyle='--', linewidth=1.5, label='Порог 30% ВВП')
-    ax.axvline(3.5, color='#e65100', linestyle='--', linewidth=1.5, label='Порог 100% ВВП')
-    ax.axvline(4.5, color='#d32f2f', linestyle=':', linewidth=2.0, label='Оценённый пик Credit* = 122.3% ВВП')
-    ax.legend(loc='upper right', fontsize=9)
+    ax.axvline(edges.index(30.0) - 0.5, color='#2e7d32', linestyle='--', linewidth=1.5, label='Порог 30% ВВП')
+    ax.axvline(edges.index(100.0) - 0.5, color='#e65100', linestyle='--', linewidth=1.5, label='Порог 100% ВВП')
+    ax.axvline(star_pos, color='#d32f2f', linestyle=':', linewidth=2.0, label=f'Оценённый пик Credit* = {credit_star:.1f}% ВВП')
+    ax.legend(loc='upper center', fontsize=9)
     
     # Подвал с обязательными метаданными
     fig.text(0.12, 0.01, f'Период: 2009–2019 гг. | Число наблюдений: N = {n} | Источник: Всемирный банк (WDI)', 

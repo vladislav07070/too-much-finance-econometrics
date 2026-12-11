@@ -142,6 +142,14 @@ def run_regression_and_diagnostics(data_path='data/processed/clean_sample.csv'):
     print(f"1. На минимуме кредита (q_min = {q_min:.2f}%):  s(q_min) = {s_min:.4f}, SE[s] = {se_min:.4f}, t = {t_min:.3f}, p(H1: s>0) = {p_min:.5f}")
     print(f"2. На максимуме кредита (q_max = {q_max:.2f}%): s(q_max) = {s_max:.4f}, SE[s] = {se_max:.4f}, t = {t_max:.3f}, p(H1: s<0) = {p_max:.5f}")
     
+    # 95% доверительный интервал для Credit* (дельта-метод, ковариация HC3)
+    grad = np.array([-1.0 / (2.0 * c_hat), b_hat / (2.0 * c_hat**2)])
+    v_bc = np.array([[var_b, cov_bc], [cov_bc, var_c]])
+    se_star = float(np.sqrt(grad @ v_bc @ grad))
+    t_crit = stats.t.ppf(0.975, df_denom)
+    print(f"\n95% ДИ для Credit* (дельта-метод, HC3): SE = {se_star:.2f}, "
+          f"[{credit_star - t_crit * se_star:.1f}; {credit_star + t_crit * se_star:.1f}]% ВВП")
+
     # 7. Диагностика влиятельных наблюдений (П4)
     influence = model_quad.get_influence()
     h_i = influence.hat_matrix_diag
@@ -167,6 +175,27 @@ def run_regression_and_diagnostics(data_path='data/processed/clean_sample.csv'):
     print(f"Ориентир высокое расстояние Кука (D_i > 4/n = {cook_thresh:.4f}): {len(high_cook)} стран")
     print("\nВлиятельные наблюдения:")
     print(influential.to_string(index=False, float_format=lambda x: f"{x:.4f}"))
+
+    # 8. Робастность: переоценка без влиятельных наблюдений
+    def refit(d):
+        q = d['Credit'] - d['Credit'].mean()
+        Xr = pd.DataFrame({'const': 1.0, 'q': q, 'q2': q**2, 'ln_GDP2009': d['ln_GDP2009']})
+        r = sm.OLS(d['g'].to_numpy(), Xr).fit().get_robustcov_results(cov_type='HC3')
+        b, c = r.params[1], r.params[2]
+        return d['Credit'].mean() - b / (2.0 * c), r.pvalues[2]
+
+    top_cook = df.nlargest(5, 'Cook_D')['ISO3'].tolist()
+    top_lev = df.nlargest(1, 'h_i')['ISO3'].tolist()
+    checks = [
+        ('Вся выборка', df),
+        (f"Без наибольшего плеча ({', '.join(top_lev)})", df[~df['ISO3'].isin(top_lev)]),
+        (f"Без 5 наибольших D Кука ({', '.join(top_cook)})", df[~df['ISO3'].isin(top_cook)]),
+    ]
+    print("\n" + "-"*70)
+    print("Робастность точки поворота к влиятельным наблюдениям:")
+    for lab, d in checks:
+        cs, pq2 = refit(d)
+        print(f"  {lab:45s} n = {len(d):3d}  Credit* = {cs:6.1f}% ВВП  p_HC3(q2) = {pq2:.4f}")
     print("="*70 + "\n")
 
 if __name__ == '__main__':

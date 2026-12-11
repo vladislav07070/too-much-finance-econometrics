@@ -38,56 +38,76 @@ def clean_wdi_data(raw_file_path='data/raw/wdi_raw.csv', output_file_path='data/
     print(f"1. Чтение и парсинг сырого файла из: {raw_file_path}")
     df_all = parse_wdi_raw(raw_file_path)
     
+    raw_count = df_all['ISO3'].nunique()
+
     # 2. Фильтрация региональных агрегатов WDI
     df_filtered = df_all[~df_all['ISO3'].str.upper().isin(WDI_AGGREGATES)].copy()
-    initial_count = df_filtered['ISO3'].nunique()
-    
+    noagg_count = df_filtered['ISO3'].nunique()
+
     # Приведение лет к числовому формату
-    year_cols = ['YR2005', 'YR2006', 'YR2007', 'YR2008', 'YR2009', 'YR2019']
+    credit_years = ['YR2005', 'YR2006', 'YR2007', 'YR2008', 'YR2009']
+    year_cols = credit_years + ['YR2019']
     for y in year_cols:
         df_filtered[y] = pd.to_numeric(df_filtered[y].replace('..', np.nan), errors='coerce')
-        
+
     df_credit = df_filtered[df_filtered['SeriesCode'] == 'FS.AST.PRVT.GD.ZS'].copy()
     df_gdp = df_filtered[df_filtered['SeriesCode'] == 'NY.GDP.PCAP.PP.KD'].copy()
-    
-    # 3. Средний кредит за 5 лет (2005-2009)
-    df_credit['Credit'] = df_credit[['YR2005', 'YR2006', 'YR2007', 'YR2008', 'YR2009']].mean(axis=1, skipna=True)
+
+    # 3. Средний кредит за 2005-2009 (по доступным годам) и число лет с данными
+    df_credit['Credit'] = df_credit[credit_years].mean(axis=1, skipna=True)
+    df_credit['Credit_years'] = df_credit[credit_years].notna().sum(axis=1)
     df_gdp['GDP_2009'] = df_gdp['YR2009']
     df_gdp['GDP_2019'] = df_gdp['YR2019']
-    
+
+    credit_count = df_credit.loc[df_credit['Credit'].notna(), 'ISO3'].nunique()
+    gdp_count = df_gdp.loc[df_gdp['GDP_2009'].notna() & df_gdp['GDP_2019'].notna(), 'ISO3'].nunique()
+
     # Объединение по коду страны
     df_merged = pd.merge(
-        df_credit[['ISO3', 'Country', 'Credit']],
+        df_credit[['ISO3', 'Country', 'Credit', 'Credit_years']],
         df_gdp[['ISO3', 'GDP_2009', 'GDP_2019']],
         on='ISO3', how='inner'
     )
-    
+
     # 4. Исключение пропусков (Формирование единой выборки n)
     df_clean = df_merged.dropna(subset=['Credit', 'GDP_2009', 'GDP_2019']).copy()
     n_final = len(df_clean)
-    
+    n_short = int((df_clean['Credit_years'] < len(credit_years)).sum())
+    n_one = int((df_clean['Credit_years'] == 1).sum())
+
     # 5. Расчет темпа роста g (%/год) и ln(GDP_2009)
     df_clean['g'] = 100.0 * (np.log(df_clean['GDP_2019'] / df_clean['GDP_2009'])) / 10.0
     df_clean['ln_GDP2009'] = np.log(df_clean['GDP_2009'])
-    
+
     # 6. Центрирование q и q^2
     mean_credit = df_clean['Credit'].mean()
     df_clean['q'] = df_clean['Credit'] - mean_credit
     df_clean['q2'] = df_clean['q'] ** 2
-    
-    df_clean = df_clean[['ISO3', 'Country', 'Credit', 'q', 'q2', 'GDP_2009', 'GDP_2019', 'ln_GDP2009', 'g']]
-    
-    # 7. Сохранение результатов
+
+    df_clean = df_clean[['ISO3', 'Country', 'Credit', 'Credit_years', 'q', 'q2', 'GDP_2009', 'GDP_2019', 'ln_GDP2009', 'g']]
+
+    # 7. Сохранение результатов (выборка + журнал отбора для Excel)
     os.makedirs(os.path.dirname(output_file_path), exist_ok=True)
     df_clean.to_csv(output_file_path, index=False, encoding='utf-8-sig')
-    
+
+    journal = pd.DataFrame([
+        ("Всего стран/территорий в выгрузке WDI DataBank", raw_count, "Уникальные коды ISO3 в сыром файле"),
+        ("После исключения региональных и доходных агрегатов", noagg_count,
+         "Агрегатов в выгрузке не было" if noagg_count == raw_count else f"Исключено агрегатов: {raw_count - noagg_count}"),
+        ("Есть кредит частному сектору хотя бы за 1 год 2005–2009", credit_count, "Серия FS.AST.PRVT.GD.ZS"),
+        ("Есть ВВП на душу за 2009 и 2019 гг.", gdp_count, "Серия NY.GDP.PCAP.PP.KD"),
+        ("Есть все переменные (итоговая выборка n)", n_final, "Пересечение двух предыдущих условий"),
+        ("  из них: кредит усреднён менее чем за 5 лет", n_short, f"В т.ч. только 1 год данных: {n_one} стран(ы)"),
+    ], columns=['Этап', 'Количество', 'Примечание'])
+    journal_path = os.path.join(os.path.dirname(output_file_path), 'selection_journal.csv')
+    journal.to_csv(journal_path, index=False, encoding='utf-8-sig')
+
     print("\n==================================================")
     print("ЖУРНАЛ ОТБОРА СТРАН (SELECTION JOURNAL — П1)")
     print("==================================================")
-    print(f"1. Исходных страновых профилей WDI: {initial_count}")
-    print(f"2. Итоговая чистая выборка без пропусков (n): {n_final}")
-    print(f"3. Средний кредит по выборке (Credit_mean): {mean_credit:.3f}% ВВП")
-    print(f"Файл успешно сохранен в: {output_file_path}")
+    print(journal.to_string(index=False))
+    print(f"\nСредний кредит по выборке (Credit_mean): {mean_credit:.3f}% ВВП")
+    print(f"Файлы сохранены: {output_file_path}, {journal_path}")
     print("==================================================\n")
 
 if __name__ == '__main__':
