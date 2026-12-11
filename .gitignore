@@ -18,3 +18,4 @@ Thumbs.db
 # Generated processed data
 data/processed/*
 !data/processed/.gitkeep
+outputs/~$Too_Much_Finance_Final.xlsx
