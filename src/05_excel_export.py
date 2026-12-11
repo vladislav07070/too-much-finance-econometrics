@@ -4,6 +4,9 @@ import pandas as pd
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.formula import ArrayFormula
+from openpyxl.drawing.image import Image as XLImage
+import statsmodels.api as sm
+from alt_specs import run_alt_specs, slopes_at
 
 def export_to_excel(data_path='data/processed/clean_sample.csv', output_path='outputs/Too_Much_Finance_Final.xlsx'):
     possible_paths = [data_path, 'clean_sample.csv', 'data/processed/clean_sample.csv', '/workspace/knowledge/clean_sample.csv']
@@ -19,6 +22,19 @@ def export_to_excel(data_path='data/processed/clean_sample.csv', output_path='ou
     print(f"Загрузка чистой выборки из: {actual_path}")
     df = pd.read_csv(actual_path)
     n = len(df)
+
+    # Данные для текстов и листа «Альт_спецификации» (считаются в Python, HC3)
+    alt_df = run_alt_specs(df)
+    slp = slopes_at(df)
+    ALT_NOGDP = float(alt_df.loc[alt_df['Спецификация'].str.startswith('Без контроля'), 'Credit*'].iloc[0])
+    sig = alt_df[alt_df['p_HC3 (q2)'] < 0.10]
+    p5 = alt_df.iloc[-1]
+    ROBUST_TEXT = (
+        f"Credit* в спецификациях, где q² значим на 10%, лежит в диапазоне {sig['Credit*'].min():.0f}–{sig['Credit*'].max():.0f}% ВВП (базовая {alt_df['Credit*'].iloc[0]:.0f}%). "
+        f"Без 5 стран с наибольшим D Кука q² незначим (p = {p5['p_HC3 (q2)']:.3f}), без контроля ln GDP 2009 тоже (p = {alt_df['p_HC3 (q2)'].iloc[1]:.3f}, Credit* = {ALT_NOGDP:.0f}%). "
+        f"Наклон при 30% ВВП положителен и значим (s = {slp['Наклон s'].iloc[0]:.4f}, p = {slp['p (двусторонний)'].iloc[0]:.3f}); при 100% ВВП он положителен, но незначим "
+        f"(s = {slp['Наклон s'].iloc[1]:.4f}, p = {slp['p (двусторонний)'].iloc[1]:.3f}). Отрицательная связь выявляется лишь у верхней границы выборки, "
+        "поэтому вывод о «лишнем» финансировании нужно формулировать осторожно, как условную корреляцию.")
     
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     os.makedirs('data/processed', exist_ok=True)
@@ -396,6 +412,17 @@ def export_to_excel(data_path='data/processed/clean_sample.csv', output_path='ou
     put(62, "SE(Credit*)", "=SQRT(B60^2*Модели!T21+B61^2*Модели!U22+2*B60*B61*Модели!T22)", '0.00')
     put(63, "Нижняя граница, % ВВП", "=B13-TINV(0.05,Модели!Y16)*B62", '0.00')
     put(64, "Верхняя граница, % ВВП", "=B13+TINV(0.05,Модели!Y16)*B62", '0.00')
+    ws5.cell(row=66, column=1, value="7. НАКЛОНЫ НА УРОВНЯХ 30% И 100% ВВП (двусторонние тесты, HC3)").font = bold_blue
+    for base_r, lvl in ((67, 30), (73, 100)):
+        put(base_r, f"q при Credit = {lvl}% ВВП (q = {lvl} − Credit_mean)", f"={lvl}-B11", '0.00')
+        put(base_r + 1, f"Наклон s({lvl}%) = b(q) + 2·b(q2)·q", f"=Модели!AB4+2*Модели!AB5*B{base_r}")
+        put(base_r + 2, f"SE[s({lvl}%)] (HC3)", f"=SQRT(Модели!T21+4*B{base_r}^2*Модели!U22+4*B{base_r}*Модели!T22)")
+        put(base_r + 3, f"t-статистика ({lvl}%)", f"=B{base_r+1}/B{base_r+2}", '0.000')
+        put(base_r + 4, f"p-value (H1: s ≠ 0), {lvl}%", f"=TDIST(ABS(B{base_r+3}),Модели!Y16,2)", '0.00000')
+    ws5.cell(row=79, column=1, value="8. РОБАСТНЫЙ WALD ДЛЯ q2 И SLM-ТЕСТ ОБРАЩЁННОЙ U (П3, П5)").font = bold_blue
+    put(80, "Робастный Wald W = t²_HC3(q2) (одно ограничение)", "=Модели!AF5^2")
+    put(81, "p-value робастного Wald (F(1; n − p))", "=FDIST(B80,1,Модели!Y16)", '0.00000')
+    put(82, "p-value SLM-теста = max(p_min; p_max) (Lind–Mehlum)", "=MAX(B51,B57)", '0.00000')
     autofit_columns(ws5)
     ws5.column_dimensions['A'].width = 62
 
@@ -435,19 +462,42 @@ def export_to_excel(data_path='data/processed/clean_sample.csv', output_path='ou
         ws7.cell(row=3, column=c_i, value=h)
     cnt = f'COUNTIF(Исходные!F2:F{L},">="&Диагностика!B13)'
     comp_matrix = [
-        ("Исследуемая гипотеза", "Too Much Finance? (Существование порога закредитованности)", "Too Much Finance? (Существование порога закредитованности)", "Гипотезы совпадают"),
-        ("Выборка и период", "Развитые и развивающиеся страны, панель за 1960–2010 гг.", "=\"Пространственный срез \"&Модели!Y14&\" стран мира за 2009–2019 гг.\"", "У нас свежие данные WDI за последнее десятилетие"),
-        ("Определение кредита", "Кредит частному сектору (% ВВП)", "Кредит частному сектору (% ВВП), среднее за 2005–2009 гг.", "Использован одинаковый показатель финансовой глубины"),
-        ("Метод оценивания", "Межстрановые регрессии и панельные оценки (в т.ч. System GMM)", "Межстрановой МНК (OLS) + робастные ошибки HC3", "Сопоставимо с межстрановой частью статьи; панельной динамики нет, возможна эндогенность"),
-        ("Форма нелинейности", "Квадратичная спецификация (Credit + Credit^2)", "Квадратичная спецификация на центрированных факторах (q + q^2)", "Центрирование устранило техническую мультиколлинеарность (VIF < 5.0)"),
-        ("Оцененный порог Credit*", "Около 80–100% ВВП", '=FIXED(Диагностика!B13,2)&"% ВВП (95% ДИ: "&FIXED(Диагностика!B63,1)&"–"&FIXED(Диагностика!B64,1)&")"', "Разница объясняется разным периодом и отсутствием панельных эффектов"),
-        ("Доля стран выше порога", "~15–20% развитых экономик", f'={cnt}&" стран ("&FIXED({cnt}/Модели!Y14*100,1)&"%)"', "Порог превышен только в суперзакредитованных экономиках (США, Исландия и др.)")
+        ("Гипотеза авторов", "Существует порог финансовой глубины, выше которого связь с ростом перестаёт быть положительной и становится отрицательной (обращённая U)",
+         "Та же гипотеза: ослабевает ли положительная связь кредита с последующим ростом при высокой глубине", "Гипотезы совпадают; авторы дополнительно объясняют «исчезающий эффект» finance–growth смещением линейных моделей"),
+        ("Выборка и период", "Кросс-секция: 1970–2000/05/10, 1980–2010, 1990–2010 (63–97 стран); панель 5-летних периодов 1960–2010 (107–133 стран, до 917 наблюдений); отдельно отраслевые данные 1990–2000",
+         "=\"Один срез: \"&Модели!Y14&\" стран; кредит в среднем за 2005–2009, рост 2009–2019\"", "Короткий и более поздний период без панельной динамики; кредит измерен до периода роста (предопределён), но не инструментирован"),
+        ("Определение кредита", "Кредит частному сектору банков и других финансовых институтов, % ВВП (данные Beck et al.); сознательный отказ от показателя «только банки» из-за теневого банкинга",
+         "FS.AST.PRVT.GD.ZS (WDI), внутренний кредит частному сектору, % ВВП, среднее 2005–2009 по доступным годам", "Определения не тождественны: охват финансовых институтов в серии WDI нужно сверить с метаданными WDI; для 19 стран усреднение менее чем за 5 лет"),
+        ("Определение роста", "Средний за период рост реального ВВП на душу населения",
+         "g = 100·LN(GDP2019/GDP2009)/10, ВВП на душу по ППС, постоянные межд. доллары 2021 г.", "Логарифмический среднегодовой рост за 10 лет; у авторов периоды 30–40 лет (кросс-секция) и 5 лет (панель)"),
+        ("Контроли", "Ln начального ВВП на душу, образование, госпотребление, открытость, инфляция",
+         "Только ln GDP 2009 (по заданию)", f"Без ln GDP 2009 порог падает до {ALT_NOGDP:.0f}% ВВП, а q² теряет значимость (лист «Альт_спецификации»): результат чувствителен к контролям"),
+        ("Метод оценивания", "Кросс-секционный МНК с робастными SE; SLM-тест обращённой U; полупараметрическая оценка (сплайн); панель — двухшаговый System GMM (Windmeijer); Rajan–Zingales на отраслях",
+         "Кросс-секционный МНК + HC3; односторонние тесты наклонов на min и max (по сути компоненты SLM-теста); альтернативные спецификации", "Сопоставимо только с кросс-секционной частью статьи; сплайн и GMM не воспроизводились"),
+        ("Эндогенность", "В кросс-секции признают проблему и используют МНК как прозрачный ориентир; в панели — лаги и все доступные лаги как инструменты, тесты AR(1), AR(2), Hansen; отраслевой подход уменьшает обратную причинность",
+         "Не решается: предопределённость кредита (2005–2009 до роста 2009–2019) и HC3 не устраняют эндогенность, пропущенные переменные и кризис 2008–2009", "Результат следует трактовать как условную корреляцию, а не как причинный эффект"),
+        ("Форма нелинейности", "Квадратичная (кредит и его квадрат, не центрированные; кредит в долях ВВП) + непараметрический сплайн с максимумом ≈76% ВВП",
+         "Квадратичная на центрированном кредите q (в процентах ВВП); линейная модель — на той же выборке", "Центрирование не меняет порог в исходных единицах; коэффициенты b и c напрямую несопоставимы (другие единицы и центр)"),
+        ("Порог (рост перестаёт увеличиваться)", "Кросс-секция 82–88% (1970–2010), ≈97–100% (1980–2010, 1990–2010); панель 90–140% в зависимости от периода; в итоге 80–100% ВВП; отрасли ≈120%",
+         '=FIXED(Диагностика!B13,1)&"% ВВП (95% ДИ: "&FIXED(Диагностика!B63,1)&"–"&FIXED(Диагностика!B64,1)&")"', "Наш порог выше и ближе к панельным/отраслевым оценкам авторов; возможные причины: другой период (после кризиса 2008–2009), другая серия кредита, нет контролей, ДИ широкий"),
+        ("Направление результата", "Положительная связь при низком кредите, отрицательная и значимая выше ≈110% ВВП (кросс-секция); SLM-тест отвергает монотонность (p = 0,01–0,03)",
+         '="Наклон на min положителен (p = "&FIXED(Диагностика!B51,3)&"), на max отрицателен (p = "&FIXED(Диагностика!B57,3)&"); при 100% ВВП наклон положителен и незначим (p = "&FIXED(Диагностика!B77,3)&")"', "Качественно совпадает; но отрицательный наклон держится на самых верхних значениях выборки (наибольшее плечо у Исландии)"),
+        ("Доля наблюдений выше порога", "≈7% наблюдений выше 110% (кросс-секция 1970–2010); ≈11% выше 90% и ≈6% выше 113% (панель 1960–2010)",
+         f'={cnt}&" стран ("&FIXED({cnt}/Модели!Y14*100,1)&"%) выше Credit*"', "Доли сопоставимы по порядку величины; в нашей выборке мало стран выше порога, поэтому правая ветвь параболы оценивается неточно"),
     ]
     for r_i, (p_n, imf_v, my_v, diff_v) in enumerate(comp_matrix, start=4):
         ws7.cell(row=r_i, column=1, value=p_n).font = Font(name=font_family, bold=True)
         ws7.cell(row=r_i, column=2, value=imf_v); ws7.cell(row=r_i, column=3, value=my_v); ws7.cell(row=r_i, column=4, value=diff_v)
     style_table(ws7, 3, 1, 3 + len(comp_matrix), len(comp_headers))
     autofit_columns(ws7)
+    for col_letter in 'BCD':
+        ws7.column_dimensions[col_letter].width = 58
+    for rr in range(4, 4 + len(comp_matrix)):
+        ws7.row_dimensions[rr].height = 92
+        for cc in range(1, 5):
+            ws7.cell(row=rr, column=cc).alignment = Alignment(wrap_text=True, vertical='top')
+    ws7.column_dimensions['A'].width = 24
+    ws7.cell(row=4 + len(comp_matrix) + 1, column=1, value="Источник: Arcand J.-L., Berkes E., Panizza U. Too Much Finance? IMF Working Paper 12/161, 2012 (таблицы 1–3, 5, 9, 10; разделы II–IV).").font = Font(name=font_family, italic=True, size=9)
 
     # 10. ВЫВОДЫ
     ws8 = wb.create_sheet(title="Выводы")
@@ -471,10 +521,11 @@ def export_to_excel(data_path='data/processed/clean_sample.csv', output_path='ou
          '"Тест Кёнкера: LM = "&FIXED(Диагностика!B42,4)&", p = "&FIXED(Диагностика!B44,4)&'
          'IF(Диагностика!B44<0.05," — гетероскедастичность выявлена",IF(Диагностика!B44<0.1," — на 5%-м уровне гетероскедастичность не выявлена, но на 10%-м H0 отвергается"," — гетероскедастичность не выявлена"))&'
          '"; выводы основаны на робастных ошибках HC3. Наклон на q_min: s = "&' + fx('Диагностика!B48', 4) + '&" (p = "&FIXED(Диагностика!B51,4)&"), на q_max: s = "&' + fx('Диагностика!B54', 4) + '&" (p = "&FIXED(Диагностика!B57,4)&")."'),
-        ("4. Ограничения модели",
+        ("4. Устойчивость и наклоны при 30% и 100% ВВП", ROBUST_TEXT),
+        ("5. Ограничения модели",
          "1) Пространственный срез (cross-sectional OLS) не учитывает временную динамику, в отличие от панельного GMM; "
          "2) риск эндогенности (обратной причинности) между ростом и кредитованием; "
-         "3) оценка порога чувствительна к влиятельным наблюдениям (лист «Выбросы»): при исключении 5 стран с наибольшим D Кука квадрат q2 теряет значимость — см. вывод src/03_regression.py; "
+         "3) оценка порога чувствительна к влиятельным наблюдениям (лист «Выбросы»): при исключении 5 стран с наибольшим D Кука квадрат q2 теряет значимость (см. лист «Альт_спецификации»); "
          "4) для части стран кредит усреднён менее чем за 5 лет (лист «Подготовка»); "
          "5) влияние офшорных финансовых центров и транзитных потоков капитала."),
     ]
@@ -486,6 +537,129 @@ def export_to_excel(data_path='data/processed/clean_sample.csv', output_path='ou
         ws8.row_dimensions[row_pos + 1].height = 95  # объединённые ячейки не подстраивают высоту сами
     autofit_columns(ws8)
     ws8.column_dimensions['A'].width = 110
+
+
+    # ===== ДОПОЛНИТЕЛЬНЫЕ ЛИСТЫ =====
+    bold = Font(name=font_family, bold=True)
+    title_font = Font(name=font_family, size=12, bold=True, color="1F4E78")
+
+    # --- Модели_сравнение: линейная (R) и квадратичная (U) на одной выборке (П2, П3)
+    wsc = wb.create_sheet(title="Модели_сравнение")
+    wsc.cell(row=1, column=1, value="ТАБЛИЦА ОЦЕНОК: ЛИНЕЙНАЯ (R) И КВАДРАТИЧНАЯ (U) МОДЕЛИ НА ОДНОЙ ВЫБОРКЕ (П2, П3)").font = title_font
+    hdr = ["Переменная", "R: коэфф.", "R: SE (МНК)", "R: p (МНК)", "R: SE (HC3)*", "R: p (HC3)*", "U: коэфф.", "U: SE (МНК)", "U: p (МНК)", "U: SE (HC3)", "U: p (HC3)"]
+    for j, h in enumerate(hdr, start=1):
+        wsc.cell(row=3, column=j, value=h)
+    # Вспомогательный блок для LINEST (X = q, ln_GDP2009) и его результат
+    wsc.cell(row=3, column=14, value="X: q"); wsc.cell(row=3, column=15, value="X: ln_GDP2009")
+    for r in range(2, L + 1):
+        wsc.cell(row=r + 2, column=14, value=f"=Модели!E{r}"); wsc.cell(row=r + 2, column=15, value=f"=Модели!G{r}")
+    ylin = f"Модели!$C$2:$C${L}"
+    wsc.cell(row=3, column=17, value="LINEST: ln_GDP2009"); wsc.cell(row=3, column=18, value="LINEST: q"); wsc.cell(row=3, column=19, value="LINEST: const")
+    wsc["Q4"] = ArrayFormula("Q4:S8", f"=IFERROR(LINEST({ylin},N4:O{L+2},TRUE,TRUE),\"\")")
+    for rr, lab in enumerate(["коэфф.", "SE", "R² | RMSE", "F | df", "SSR | SSE"], start=4):
+        wsc.cell(row=rr, column=16, value=lab)
+    lin_hc3 = None
+    Xl = pd.DataFrame({'const': 1.0, 'q': df['q'], 'ln': df['ln_GDP2009']})
+    lin_hc3 = sm.OLS(df['g'].to_numpy(), Xl.to_numpy()).fit().get_robustcov_results(cov_type='HC3')
+    rows_tbl = [("Константа (a)", "S", 0, 3, "AB", "AC", "AH", "AE", "AI", 0),
+                ("q", "R", 1, 4, "AB", "AC", "AH", "AE", "AI", 1),
+                ("q2", None, None, 5, "AB", "AC", "AH", "AE", "AI", None),
+                ("ln_GDP2009", "Q", 2, 6, "AB", "AC", "AH", "AE", "AI", 2)]
+    for i, (nm, lcol, hc3i, mr, cb, cs, cp, ch, chp, _) in enumerate(rows_tbl):
+        r = 4 + i
+        wsc.cell(row=r, column=1, value=nm).font = bold
+        if lcol:
+            wsc.cell(row=r, column=2, value=f"={lcol}4").number_format = '0.00000'
+            wsc.cell(row=r, column=3, value=f"={lcol}5").number_format = '0.00000'
+            wsc.cell(row=r, column=4, value=f"=TDIST(ABS(B{r}/C{r}),$R$7,2)").number_format = '0.00000'
+            wsc.cell(row=r, column=5, value=float(lin_hc3.bse[hc3i])).number_format = '0.00000'
+            wsc.cell(row=r, column=6, value=float(lin_hc3.pvalues[hc3i])).number_format = '0.00000'
+        else:
+            for cc in range(2, 7): wsc.cell(row=r, column=cc, value="—")
+        wsc.cell(row=r, column=7, value=f"=Модели!{cb}{mr}").number_format = '0.00000'
+        wsc.cell(row=r, column=8, value=f"=Модели!{cs}{mr}").number_format = '0.00000'
+        wsc.cell(row=r, column=9, value=f"=Модели!{cp}{mr}").number_format = '0.00000'
+        wsc.cell(row=r, column=10, value=f"=Модели!{ch}{mr}").number_format = '0.00000'
+        wsc.cell(row=r, column=11, value=f"=Модели!{chp}{mr}").number_format = '0.00000'
+    # Т.к. LINEST возвращает столбцы в обратном порядке: Q=ln, R=q, S=const — поправим ссылки выше
+    wsc.cell(row=4, column=2, value="=S4"); wsc.cell(row=4, column=3, value="=S5")
+    wsc.cell(row=5, column=2, value="=R4"); wsc.cell(row=5, column=3, value="=R5")
+    wsc.cell(row=7, column=2, value="=Q4"); wsc.cell(row=7, column=3, value="=Q5")
+    for rr in (4, 5, 7):
+        wsc.cell(row=rr, column=2).number_format = '0.00000'; wsc.cell(row=rr, column=3).number_format = '0.00000'
+    wsc.cell(row=4, column=4, value="=TDIST(ABS(B4/C4),$R$7,2)"); wsc.cell(row=5, column=4, value="=TDIST(ABS(B5/C5),$R$7,2)"); wsc.cell(row=7, column=4, value="=TDIST(ABS(B7/C7),$R$7,2)")
+    stats_rows = [("n (наблюдений)", f"=COUNT(Модели!C2:C{L})", "=Модели!Y14", '0'),
+                  ("R²", "=Q6", "=Модели!Y21", '0.0000'),
+                  ("Скорректированный R²", "=1-(1-B10)*(B9-1)/R7", "=Модели!Y22", '0.0000'),
+                  ("RMSE", "=R6", "=Модели!Y20", '0.0000'),
+                  ("SSE", "=R8", "=Модели!Y17", '0.0000'),
+                  ("Число коэффициентов p", 3, "=Модели!Y15", '0')]
+    wsc.cell(row=8, column=1, value="Показатели качества").font = bold
+    for k, (lab, fr, fu, fmt) in enumerate(stats_rows):
+        r = 9 + k
+        wsc.cell(row=r, column=1, value=lab)
+        wsc.cell(row=r, column=2, value=fr).number_format = fmt
+        wsc.cell(row=r, column=7, value=fu).number_format = fmt
+    wsc.cell(row=16, column=1, value="Проверка: SSE(R) здесь = SSE(R) на листе «Диагностика»").font = bold
+    wsc.cell(row=16, column=2, value="=B13-Диагностика!B5").number_format = '0.000000'
+    wsc.cell(row=17, column=1, value="Частный F-тест (q2 = 0): F; p; робастный Wald p").font = bold
+    wsc.cell(row=17, column=2, value="=Диагностика!B6").number_format = '0.0000'
+    wsc.cell(row=17, column=3, value="=Диагностика!B7").number_format = '0.00000'
+    wsc.cell(row=17, column=4, value="=Диагностика!B81").number_format = '0.00000'
+    wsc.cell(row=19, column=1, value="* SE и p по HC3 для линейной модели посчитаны в Python (statsmodels, src/03_regression.py); МНК-оценки R — формулы LINEST; все числа U — ссылки на лист «Модели».").font = Font(name=font_family, italic=True, size=9)
+    wsc.cell(row=20, column=1, value="Модели сравниваются на одной полной выборке; по R² модель не выбиралась — решение по частному F/робастному Wald-тесту для q2 и по наклонам.").font = Font(name=font_family, italic=True, size=9)
+    style_table(wsc, 3, 1, 7, 11)
+    for col_letter, w in zip("ABCDEFGHIJK", [34, 12, 12, 12, 13, 13, 12, 12, 12, 12, 12]):
+        wsc.column_dimensions[col_letter].width = w
+
+    # --- Альт_спецификации
+    wsa = wb.create_sheet(title="Альт_спецификации")
+    wsa.cell(row=1, column=1, value="ТОЧКИ ПОВОРОТА В АЛЬТЕРНАТИВНЫХ СПЕЦИФИКАЦИЯХ (HC3, t-распределение; расчёт в Python: src/alt_specs.py)").font = title_font
+    cols_out = ['Спецификация', 'n', 'Credit*', 'ДИ_низ', 'ДИ_верх', 'Стран правее Credit*', 'p_HC3 (q2)', 'Наклон в min', 't (min)', 'Наклон в max', 't (max)', 'p SLM (inverted U)']
+    for j, h in enumerate(cols_out, start=1):
+        wsa.cell(row=3, column=j, value=h)
+    for i, (_, rr) in enumerate(alt_df.iterrows(), start=4):
+        for j, h in enumerate(cols_out, start=1):
+            v = rr[h]
+            v = int(v) if h in ('n', 'Стран правее Credit*') else (float(v) if h != 'Спецификация' else v)
+            c = wsa.cell(row=i, column=j, value=v)
+            if h not in ('Спецификация', 'n', 'Стран правее Credit*'): c.number_format = '0.000'
+    last = 3 + len(alt_df)
+    wsa.cell(row=last + 2, column=1, value="Проверка: базовая строка = формула Диагностика!B13").font = bold
+    wsa.cell(row=last + 2, column=3, value="=C4-Диагностика!B13").number_format = '0.0000'
+    wsa.cell(row=last + 3, column=1, value="Если p_HC3(q2) ≥ 0,10, вогнутость не подтверждена и Credit* не интерпретируется. Все Credit* лежат внутри наблюдаемого диапазона Credit, экстраполяции нет.").font = Font(name=font_family, italic=True, size=9)
+    wsa.cell(row=last + 5, column=1, value="НАКЛОНЫ НА УРОВНЯХ 30% И 100% ВВП (базовая модель, HC3)").font = bold
+    for j, h in enumerate(['Credit, % ВВП', 'Наклон s', 'SE (HC3)', 't', 'p (двусторонний)'], start=1):
+        wsa.cell(row=last + 6, column=j, value=h)
+    for i, (_, rr) in enumerate(slp.iterrows(), start=last + 7):
+        for j, h in enumerate(['Credit, % ВВП', 'Наклон s', 'SE (HC3)', 't', 'p (двусторонний)'], start=1):
+            wsa.cell(row=i, column=j, value=float(rr[h])).number_format = '0.0000'
+    style_table(wsa, 3, 1, last, len(cols_out))
+    style_table(wsa, last + 6, 1, last + 8, 5)
+    wsa.column_dimensions['A'].width = 52
+    for col_letter in "BCDEFGHIJKL": wsa.column_dimensions[col_letter].width = 14
+
+    # --- Графики (PNG из outputs/figures)
+    wsg = wb.create_sheet(title="Графики")
+    wsg.cell(row=1, column=1, value="ГРАФИКИ (PNG, 300 dpi; те же файлы в outputs/figures/)").font = title_font
+    figs = [("График 1. Зависимость роста от кредита, оценённая кривая, отметки 30% и 100% ВВП", "fig1_quadratic_regression.png"),
+            ("График 2. Число стран по диапазонам кредита и точки порогов для альтернативных спецификаций", "fig2_credit_distribution.png"),
+            ("График 3. Диагностика остатков: остатки против прогноза и кредита, гистограмма, Q–Q", "fig3_residual_diagnostics.png")]
+    cur = 3
+    for cap, fn in figs:
+        pth = os.path.join('outputs', 'figures', fn)
+        if not os.path.exists(pth):
+            wsg.cell(row=cur, column=1, value=f"Нет файла {pth}: сначала запусти src/04_generate_charts.py"); cur += 2; continue
+        wsg.cell(row=cur, column=1, value=cap).font = bold
+        img = XLImage(pth)
+        w0, h0 = img.width, img.height
+        img.width = 820; img.height = int(820 * h0 / w0)
+        wsg.add_image(img, f"A{cur + 1}")
+        cur += int(img.height / 20) + 4
+
+    order = ["Сводка", "Источники", "Исходные", "Подготовка", "Описание", "Модели", "Модели_сравнение", "Диагностика",
+             "Альт_спецификации", "Выбросы", "Графики", "Сравнение_МВФ", "Выводы"]
+    wb._sheets = [wb[nm] for nm in order]
 
     # Сохранение
     wb.save(output_path)

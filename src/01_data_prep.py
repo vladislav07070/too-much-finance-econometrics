@@ -39,6 +39,7 @@ def clean_wdi_data(raw_file_path='data/raw/wdi_raw.csv', output_file_path='data/
     df_all = parse_wdi_raw(raw_file_path)
     
     raw_count = df_all['ISO3'].nunique()
+    n_dups = int(df_all.duplicated(['ISO3', 'SeriesCode']).sum())
 
     # 2. Фильтрация региональных агрегатов WDI
     df_filtered = df_all[~df_all['ISO3'].str.upper().isin(WDI_AGGREGATES)].copy()
@@ -90,6 +91,8 @@ def clean_wdi_data(raw_file_path='data/raw/wdi_raw.csv', output_file_path='data/
     os.makedirs(os.path.dirname(output_file_path), exist_ok=True)
     df_clean.to_csv(output_file_path, index=False, encoding='utf-8-sig')
 
+    n_bad_credit = int((df_clean['Credit'] < 0).sum())
+    n_bad_gdp = int(((df_clean['GDP_2009'] <= 0) | (df_clean['GDP_2019'] <= 0)).sum())
     journal = pd.DataFrame([
         ("Всего стран/территорий в выгрузке WDI DataBank", raw_count, "Уникальные коды ISO3 в сыром файле"),
         ("После исключения региональных и доходных агрегатов", noagg_count,
@@ -98,6 +101,8 @@ def clean_wdi_data(raw_file_path='data/raw/wdi_raw.csv', output_file_path='data/
         ("Есть ВВП на душу за 2009 и 2019 гг.", gdp_count, "Серия NY.GDP.PCAP.PP.KD"),
         ("Есть все переменные (итоговая выборка n)", n_final, "Пересечение двух предыдущих условий"),
         ("  из них: кредит усреднён менее чем за 5 лет", n_short, f"В т.ч. только 1 год данных: {n_one} стран(ы)"),
+        ("Проверка: дубликаты пары ISO3 — серия в выгрузке", n_dups, "Должно быть 0"),
+        ("Проверка: отрицательный кредит или неположительный ВВП (логарифм невозможен)", n_bad_credit + n_bad_gdp, "Должно быть 0; нули и отрицательные значения не заменяются"),
     ], columns=['Этап', 'Количество', 'Примечание'])
     journal_path = os.path.join(os.path.dirname(output_file_path), 'selection_journal.csv')
     journal.to_csv(journal_path, index=False, encoding='utf-8-sig')

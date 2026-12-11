@@ -5,6 +5,7 @@ from scipy import stats
 import statsmodels.api as sm
 from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.stats.diagnostic import het_breuschpagan
+from alt_specs import slopes_at, run_alt_specs
 
 def run_regression_and_diagnostics(data_path='data/processed/clean_sample.csv'):
     if not os.path.exists(data_path):
@@ -149,6 +150,30 @@ def run_regression_and_diagnostics(data_path='data/processed/clean_sample.csv'):
     t_crit = stats.t.ppf(0.975, df_denom)
     print(f"\n95% ДИ для Credit* (дельта-метод, HC3): SE = {se_star:.2f}, "
           f"[{credit_star - t_crit * se_star:.1f}; {credit_star + t_crit * se_star:.1f}]% ВВП")
+
+    # 6а. Таблица оценок: линейная и квадратичная модели на одной выборке (П2)
+    model_lin_hc3 = model_lin.get_robustcov_results(cov_type='HC3')
+    print("\n" + "=" * 70)
+    print("П2. ТАБЛИЦА ОЦЕНОК: ЛИНЕЙНАЯ (R) И КВАДРАТИЧНАЯ (U) МОДЕЛИ, n = %d" % n)
+    print("=" * 70)
+    for name, m_ols, m_hc3, cols in (("Линейная (R)", model_lin, model_lin_hc3, X_lin_df.columns),
+                                     ("Квадратичная (U)", model_quad, model_quad_hc3, X_quad_df.columns)):
+        print(f"{name}: Adj R^2 = {m_ols.rsquared_adj:.4f}, RMSE = {np.sqrt(m_ols.mse_resid):.4f}")
+        for k, col in enumerate(cols):
+            print(f"   {col:12s} b = {m_ols.params[col]:9.5f}  SE_OLS = {m_ols.bse[col]:.5f}  p_OLS = {m_ols.pvalues[col]:.4f}"
+                  f"  SE_HC3 = {m_hc3.bse[k]:.5f}  p_HC3 = {m_hc3.pvalues[k]:.4f}")
+
+    # 6б. Робастный Wald для q^2, наклоны на уровнях 30% и 100% ВВП, SLM-тест (П3, П5)
+    t_q2 = model_quad_hc3.tvalues[X_quad_df.columns.get_loc('q2')]
+    wald_q2 = t_q2 ** 2
+    p_wald = 1.0 - stats.f.cdf(wald_q2, 1, df_denom)
+    print("\n" + "-" * 70)
+    print(f"Робастный Wald (HC3) для q^2: W = t^2 = {wald_q2:.4f}, p = {p_wald:.5f} (обычный F: {f_stat_q2:.4f}, p = {p_val_f_q2:.5f})")
+    print("Наклоны s(Credit) на уровнях 30% и 100% ВВП (HC3, двусторонние):")
+    print(slopes_at(df).to_string(index=False, float_format=lambda x: f"{x:.4f}"))
+    print("\nАльтернативные спецификации (HC3; таблица также в outputs/tables/alt_specs.csv):")
+    print(run_alt_specs(df)[['Спецификация', 'n', 'Credit*', 'ДИ_низ', 'ДИ_верх', 'p_HC3 (q2)', 'p SLM (inverted U)']]
+          .to_string(index=False, float_format=lambda x: f"{x:.3f}"))
 
     # 7. Диагностика влиятельных наблюдений (П4)
     influence = model_quad.get_influence()
